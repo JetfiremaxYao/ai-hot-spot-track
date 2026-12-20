@@ -5,6 +5,7 @@ import { Article, SourcePolicy } from '../types/index.js'
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
+type CrawlTrigger = 'manual' | 'scheduled'
 type SourceKey = keyof SourcePolicy['sources']
 
 class CrawlerService {
@@ -201,6 +202,8 @@ class CrawlerService {
     const isRetweetFromRefs = referencedTweets.some((item) => item?.type === 'retweeted')
 
     const isReply = Boolean(
+      this.parseTwitterBoolean(t.isReply) ||
+      t.inReplyToId ||
       t.inReplyToStatusId ||
       t.inReplyToStatusIdStr ||
       t.inReplyToTweetId ||
@@ -209,7 +212,7 @@ class CrawlerService {
       isReplyFromRefs
     )
 
-    const isQuote = this.parseTwitterBoolean(t.isQuoteStatus ?? t.is_quote_status) || isQuoteFromRefs
+    const isQuote = this.parseTwitterBoolean(t.isQuoteStatus ?? t.is_quote_status ?? t.isQuote) || isQuoteFromRefs
     const isRetweet = this.parseTwitterBoolean(t.isRetweet ?? t.is_retweet) || isRetweetFromRefs
 
     return {
@@ -499,7 +502,7 @@ class CrawlerService {
   }
 
   // Twitter/X（默认关闭，通过配置页开启）
-  async crawlTwitter(keywords: string[] = [], policy?: SourcePolicy): Promise<Article[]> {
+  async crawlTwitter(keywords: string[] = [], policy?: SourcePolicy, trigger: CrawlTrigger = 'manual'): Promise<Article[]> {
     const currentPolicy = policy || await sourcePolicyService.getPolicy()
 
     if (!currentPolicy.sources.twitter) {
@@ -513,9 +516,16 @@ class CrawlerService {
       return []
     }
 
-    const apiKey = process.env.TWITTERAPI_IO_KEY
+    const provider = process.env.TWITTER_SEARCH_PROVIDER ?? 'twitterapi.io'
+    if (provider !== 'twitterapi.io' && provider !== 'blipbird') return []
+    const useBlipbird = provider === 'blipbird'
+    // 搜索和手动刷新也会调用 crawlAll，不能让它们触发付费查询。
+    if (useBlipbird && (trigger !== 'scheduled' || currentPolicy.sourceQuota.twitter <= 0)) return []
+
+    const keyName = useBlipbird ? 'BLIPBIRD_API_KEY' : 'TWITTERAPI_IO_KEY'
+    const apiKey = process.env[keyName]?.trim()
     if (!apiKey) {
-      console.log('⚠️ 跳过 Twitter/X (未配置 TWITTERAPI_IO_KEY)')
+      console.log(`⚠️ 跳过 Twitter/X (未配置 ${keyName})`)
       return []
     }
 
@@ -524,13 +534,19 @@ class CrawlerService {
         ? keywords.map((k) => `"${k}"`).join(' OR ')
         : 'AI OR GPT OR LLM'
 
-      const response = await axios.get('https://api.twitterapi.io/twitter/tweet/advanced_search', {
+      const endpoint = useBlipbird
+        ? 'https://api.blipbird.com/twitter/tweet/advanced_search'
+        : 'https://api.twitterapi.io/twitter/tweet/advanced_search'
+      const response = await axios.get(endpoint, {
+        maxRedirects: 0,
         params: { query, queryType: 'Latest' },
         headers: { 'x-api-key': apiKey },
         timeout: 15000
       })
 
-      const tweets = response.data?.tweets || []
+      if (useBlipbird && response.data?.status !== 'success') return []
+      const tweets = response.data?.tweets
+      if (!Array.isArray(tweets)) return []
       const articles: Article[] = tweets.map((t: any) => {
         const signals = this.getTwitterSignals(t)
 
@@ -556,7 +572,7 @@ class CrawlerService {
   }
 
   // 爬取所有源
-  async crawlAll(keywords: string[] = []): Promise<Article[]> {
+  async crawlAll(keywords: string[] = [], trigger: CrawlTrigger = 'manual'): Promise<Article[]> {
     const policy = await sourcePolicyService.getPolicy()
 
     const [bingArticles, googleArticles, hnArticles, ddgArticles, twitterArticles] = await Promise.all([
@@ -564,7 +580,7 @@ class CrawlerService {
       policy.sources.google ? this.crawlGoogle(keywords) : Promise.resolve([]),
       policy.sources.hackernews ? this.crawlHackerNews() : Promise.resolve([]),
       policy.sources.duckduckgo ? this.crawlDuckDuckGo(keywords) : Promise.resolve([]),
-      this.crawlTwitter(keywords, policy)
+      this.crawlTwitter(keywords, policy, trigger)
     ])
 
     const all = [...bingArticles, ...googleArticles, ...hnArticles, ...ddgArticles, ...twitterArticles]

@@ -31,7 +31,7 @@ cron.schedule('*/30 * * * *', async () => {
 
     // 3. 爬取所有源
     console.log('🕷️  正在爬取数据源...')
-    const allArticles = await crawlerService.crawlAll(keywordNames)
+    const allArticles = await crawlerService.crawlAll(keywordNames, 'scheduled')
 
     if (allArticles.length === 0) {
       console.log('⚠️  未爬取到任何文章')

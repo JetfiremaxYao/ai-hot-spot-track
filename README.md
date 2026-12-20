@@ -488,7 +488,7 @@ Response: { success: true, message: string }
 - 持久化文件：`backend/data/source-policy.json`
 - 生效方式：保存后立即生效，服务重启后仍保留
 - 默认策略：`strict`（可靠性优先）
-- Twitter/X：默认关闭；同时要求 `ENABLE_TWITTER=true` 且配置 `TWITTERAPI_IO_KEY` 才会实际抓取
+- Twitter/X：默认关闭；需要在来源配置中启用、设置 `ENABLE_TWITTER=true` 并配置所选服务的独立密钥（见下文）
 
 `source-policy.json` 示例：
 
@@ -558,7 +558,9 @@ HOTNESS_THRESHOLD = 6          // 热度 > 6 分自动推送
   - 不设置时自动使用本地分析降级方案
 
 - `ENABLE_TWITTER`: 是否允许抓取 Twitter/X（默认建议 `false`）
-- `TWITTERAPI_IO_KEY`: Twitter API Key（仅在启用 Twitter 时需要）
+- `TWITTER_SEARCH_PROVIDER` 默认保留 `twitterapi.io` 和原有的 `TWITTERAPI_IO_KEY`。旧服务已停用，返回 HTTP 410。
+- 如需在定时任务中使用 Blipbird，在后端设置 `TWITTER_SEARCH_PROVIDER=blipbird` 和独立的 `BLIPBIRD_API_KEY`，重启后端。需有活跃关键词且 Twitter 配额大于 0。网页搜索和手动刷新不会调用 Blipbird。
+- 每个后端实例每半小时将关键词合并为一次 Latest 搜索，只取第一页，不重试、不回退。空结果也可能计费，来源配额限制保留条数，不能限制账单。停用时设置 `ENABLE_TWITTER=false`、移除新增配置并重启。
 
 - `NODE_ENV`: 运行环境 (`development` | `production`)
 
